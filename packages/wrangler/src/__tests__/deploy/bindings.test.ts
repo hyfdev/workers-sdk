@@ -28,6 +28,7 @@ import {
 	mockDeploymentsListRequest,
 	mockLastDeploymentRequest,
 	mockPatchScriptSettings,
+	mockServiceScriptData,
 } from "./helpers";
 import type { Mock } from "vitest";
 
@@ -2401,6 +2402,65 @@ describe("deploy", () => {
 						"
 					`);
 				});
+			});
+		});
+
+		describe("explicit secrets", () => {
+			it("should deploy successfully when `secrets.required` is configured", async () => {
+				writeWranglerConfig({
+					secrets: { required: ["API_KEY", "DB_PASSWORD"] },
+				});
+				writeWorkerSource();
+				mockUploadWorkerRequest();
+				mockSubDomainRequest();
+
+				await runWrangler("deploy index.js");
+			});
+
+			it("should error when a required secret is missing from the deployed worker", async () => {
+				writeWranglerConfig({
+					secrets: { required: ["API_KEY", "DB_PASSWORD"] },
+				});
+				writeWorkerSource();
+
+				// Mock the versions API to return an inherit binding error
+				msw.use(
+					http.post(
+						"*/accounts/:accountId/workers/scripts/:scriptName/versions",
+						() => {
+							return HttpResponse.json(
+								createFetchResult(null, false, [
+									{
+										code: 10100,
+										message:
+											"inherit binding 'API_KEY' is invalid: previous version does not have binding named 'API_KEY'",
+									},
+								])
+							);
+						},
+						{ once: true }
+					)
+				);
+
+				mockSubDomainRequest();
+
+				await expect(runWrangler("deploy index.js")).rejects.toThrowError();
+			});
+
+			it("should error before uploading when the Worker does not exist", async () => {
+				writeWranglerConfig({
+					secrets: { required: ["API_KEY", "DB_PASSWORD"] },
+				});
+				writeWorkerSource();
+
+				mockServiceScriptData({});
+
+				await expect(
+					runWrangler("deploy index.js")
+				).rejects.toThrowErrorMatchingInlineSnapshot(
+					`[Error: The following required secrets have not been set: API_KEY, DB_PASSWORD
+Use \`wrangler secret put <NAME>\` to set secrets before deploying.]`
+				);
 			});
 		});
 	});
